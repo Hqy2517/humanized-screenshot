@@ -1,0 +1,10 @@
+*.exe
+*.dll
+*.pdb
+*.zip
+*.bundle
+Runtime.txt
+SelfTest.txt
+*.log
+bin/
+obj/
