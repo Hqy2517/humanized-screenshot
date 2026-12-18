@@ -109,109 +109,208 @@ internal static class PinHandle {
     internal static bool Hit(Size size,Point p){return Box(size).Contains(p);}
 }
 internal sealed class Pin : Form {
-    Bitmap source; readonly Rectangle exact;
-    bool handlePressed, moving, handleHover; Point originalLocation;
-    Point grip, startCursor, releasedAt;
-    bool pending, inDrag;
+    Bitmap source,annotationBase;
+    readonly Rectangle exact;
+    readonly InlineSession annotation=new InlineSession();
+    readonly ToolTip tip=new ToolTip{InitialDelay=450,ReshowDelay=280,AutoPopDelay=1800,ShowAlways=false};
+    Rectangle image,bar;
+    internal Rectangle ImageBounds {get{return image;}}
+    internal Rectangle ToolbarBounds {get{return bar;}}
+    internal Rectangle ImageScreenBounds {get{return new Rectangle(PointToScreen(image.Location),image.Size);}}
+    internal Rectangle HandBounds {get{var h=PinHandle.Box(image.Size);h.Offset(image.Location);return h;}}
+    internal bool Editing {get{return annotation.Active;}}
+    internal int MarkCount {get{return annotation.Marks.Count;}}
+    internal Func<IntPtr,Bitmap,bool> AnnotationClipboard=Native.CopyOnlyLocal;
+    internal Action AnnotationClipboardFailed;
+    bool handlePressed,moving,handleHover,pending,inDrag;
+    Point originalLocation,grip,startCursor;
+    InlineTool? pressed,hover;
     DragGhost ghost;
     DropDecision decision;
-    public Pin(Bitmap source, Rectangle box){
-        this.source=source;
-        FormBorderStyle=FormBorderStyle.None; AutoScaleMode=AutoScaleMode.None;
-        ShowInTaskbar=false; TopMost=true; StartPosition=FormStartPosition.Manual;
-        exact=box; Bounds=box; DoubleBuffered=true; Text="Local Pin Origin";
-        Cursor=Cursors.SizeAll; KeyPreview=true;
+
+    public Pin(Bitmap source,Rectangle box){
+        this.source=source;exact=box;
+        FormBorderStyle=FormBorderStyle.None;AutoScaleMode=AutoScaleMode.None;ShowInTaskbar=false;TopMost=true;
+        StartPosition=FormStartPosition.Manual;DoubleBuffered=true;Text="Local Pin Floating Large";
+        Cursor=Cursors.SizeAll;KeyPreview=true;Bounds=box;
     }
     protected override bool ShowWithoutActivation{get{return true;}}
-    protected override void OnShown(EventArgs e){
-        base.OnShown(e);
-        Native.SetWindowPos(Handle,new IntPtr(-1),exact.Left,exact.Top,exact.Width,exact.Height,0x210);
+    protected override void OnShown(EventArgs e){base.OnShown(e);LayoutAt(exact);}
+    void LayoutAt(Rectangle picture) {
+        var monitor=Screen.FromPoint(new Point(picture.Left+picture.Width/2,picture.Bottom-1)).Bounds;
+        var strip=InlineBar.Arrange(picture,monitor);
+        var extent=Rectangle.Union(picture,strip);
+        image=picture;image.Offset(-extent.Left,-extent.Top);
+        bar=strip;bar.Offset(-extent.Left,-extent.Top);
+        var previous=Region;
+        var shape=new Region(image);InlineBar.AddCutouts(shape,bar);Region=shape;
+        if(previous!=null)previous.Dispose();
+        Native.SetWindowPos(Handle,new IntPtr(-1),extent.Left,extent.Top,extent.Width,extent.Height,0x210);
+        Invalidate();
     }
     protected override void WndProc(ref Message m){
         base.WndProc(ref m);
-        if(m.Msg==0x24 && m.LParam!=IntPtr.Zero){
+        if(m.Msg==0x24&&m.LParam!=IntPtr.Zero){
             System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam,24,1);
             System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam,28,1);
         }
     }
     protected override void OnPaint(PaintEventArgs e){
-        if(source==null)return;
-        if(source.Size==ClientSize)e.Graphics.DrawImageUnscaled(source,0,0);
-        else {e.Graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;e.Graphics.DrawImage(source,ClientRectangle);}
-        PinOutline.Paint(e.Graphics,ClientSize);
-        PaleHand.Draw(e.Graphics,PinHandle.Box(ClientSize),handleHover);
+        if(source==null||image.IsEmpty)return;
+        var g=e.Graphics;
+        var gs=g.Save();
+        try {
+            if(annotation.Active) {
+                var original=annotationBase??source;
+                g.SetClip(image,CombineMode.Intersect);
+                DrawPixels(g,original);
+                g.TranslateTransform(image.X,image.Y);
+                g.ScaleTransform(image.Width/(float)source.Width,image.Height/(float)source.Height);
+                AnnotationPaint.Paint(g,annotation.Marks);
+                if(annotation.Stroke!=null){g.SmoothingMode=SmoothingMode.AntiAlias;annotation.Stroke.Paint(g);}
+            } else DrawPixels(g,source);
+        } finally {g.Restore(gs);}
+        g.TranslateTransform(image.X,image.Y);
+        PinOutline.Paint(g,image.Size);
+        g.TranslateTransform(-image.X,-image.Y);
+        if(!annotation.Active)PaleHand.Draw(g,HandBounds,handleHover);
+        InlineBar.Paint(g,bar,annotation,hover);
+    }
+    void DrawPixels(Graphics g,Bitmap pixels){
+        if(image.Size==pixels.Size)g.DrawImageUnscaled(pixels,image.Location);
+        else {g.InterpolationMode=InterpolationMode.HighQualityBicubic;g.DrawImage(pixels,image);}
+    }
+    PointF ImagePoint(Point p) {
+        return new PointF(Math.Max(0,Math.Min(source.Width-1f,(p.X-image.X)*source.Width/(float)image.Width)),
+            Math.Max(0,Math.Min(source.Height-1f,(p.Y-image.Y)*source.Height/(float)image.Height)));
     }
     protected override void OnMouseLeave(EventArgs e){
-        if(handleHover){handleHover=false;Invalidate(PinHandle.Box(ClientSize));}
+        if(hover.HasValue||handleHover){
+            hover=null;handleHover=false;tip.SetToolTip(this,null);Invalidate();
+        }
         base.OnMouseLeave(e);
     }
     protected override void OnMouseDown(MouseEventArgs e){
-        if(e.Button==MouseButtons.Left){
-            handlePressed=PinHandle.Hit(ClientSize,e.Location);
-            originalLocation=Location;moving=false;
-            grip=e.Location;startCursor=PointToScreen(e.Location);
-            pending=true;Capture=true;
+        if(e.Button!=MouseButtons.Left||inDrag)return;
+        if(bar.Contains(e.Location)) {
+            pressed=InlineBar.Hit(bar,e.Location);Capture=pressed.HasValue;return;
         }
+        if(!image.Contains(e.Location))return;
+        if(annotation.Active){annotation.StartStroke(ImagePoint(e.Location),source.Size);Capture=true;Invalidate(image);return;}
+        handlePressed=HandBounds.Contains(e.Location);
+        originalLocation=Location;moving=false;grip=e.Location;startCursor=PointToScreen(e.Location);
+        pending=true;Capture=true;
     }
     protected override void OnMouseMove(MouseEventArgs e){
         if(inDrag)return;
+        if(annotation.Stroke!=null){annotation.Stroke.Add(ImagePoint(e.Location));Invalidate(image);return;}
+        if(pressed.HasValue)return;
         if(!pending){
-            bool hovered=PinHandle.Hit(ClientSize,e.Location);
-            if(hovered!=handleHover){handleHover=hovered;Invalidate(PinHandle.Box(ClientSize));}
-            Cursor=hovered?Cursors.Hand:Cursors.SizeAll;return;
+            var h=InlineBar.Hit(bar,e.Location);bool hand=!annotation.Active&&!bar.Contains(e.Location)&&HandBounds.Contains(e.Location);
+            if(hover!=h||handleHover!=hand){hover=h;handleHover=hand;tip.SetToolTip(this,h.HasValue?InlineBar.Tooltip(h.Value):null);Invalidate();}
+            Cursor=h.HasValue||hand?Cursors.Hand:annotation.Active?Cursors.Cross:Cursors.SizeAll;
+            return;
         }
         Point at=PointToScreen(e.Location);Size threshold=SystemInformation.DragSize;
         if(!moving&&Math.Abs(at.X-startCursor.X)<Math.Max(3,threshold.Width/2)&&
            Math.Abs(at.Y-startCursor.Y)<Math.Max(3,threshold.Height/2))return;
         if(handlePressed){StartDirectDrag();return;}
-        moving=true;
-        Location=new Point(at.X-grip.X,at.Y-grip.Y);
+        moving=true;Location=new Point(at.X-grip.X,at.Y-grip.Y);
     }
+    protected override void OnMouseUp(MouseEventArgs e){
+        if(e.Button==MouseButtons.Right){
+            if(annotation.Active)EndEdit(false);else Close();return;
+        }
+        if(e.Button!=MouseButtons.Left)return;
+        if(pressed.HasValue){
+            var local=pressed.Value;pressed=null;Capture=false;
+            if(InlineBar.Hit(bar,e.Location)==local)Act(local);
+            return;
+        }
+        if(annotation.Stroke!=null){annotation.EndStroke(ImagePoint(e.Location));Capture=false;Invalidate();return;}
+        bool relocated=moving;pending=false;moving=false;handlePressed=false;Capture=false;
+        if(relocated)LayoutAt(ImageScreenBounds);
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e){
+        if(!Capture&&annotation.Stroke!=null){annotation.Stroke=null;Invalidate(image);}
+        if(!Capture)pressed=null;
+        base.OnMouseCaptureChanged(e);
+    }
+    void Act(InlineTool tool) {
+        switch(tool) {
+            case InlineTool.Pen:case InlineTool.Box:case InlineTool.Arrow:
+                annotation.Begin();annotation.Kind=(MarkKind)(int)tool;break;
+            case InlineTool.Color:annotation.InkNext();break;
+            case InlineTool.Weight:annotation.WeightNext();break;
+            case InlineTool.Undo:annotation.Undo();break;
+            case InlineTool.Redo:annotation.Redo();break;
+            case InlineTool.Apply:EndEdit(true);return;
+            case InlineTool.Cancel:EndEdit(false);return;
+        }
+        Invalidate();
+    }
+    void EndEdit(bool commit) {
+        if(!annotation.Active)return;
+        if(commit&&annotation.Changed()){
+            var original=annotationBase??source;
+            var result=AnnotationPaint.Render(original,annotation.Marks);
+            if(annotationBase==null)annotationBase=source;else source.Dispose();
+            source=result;
+            if(!AnnotationClipboard(Handle,source)&&AnnotationClipboardFailed!=null)AnnotationClipboardFailed();
+        }
+        annotation.Finish(commit);Capture=false;Invalidate();
+    }
+    protected override bool ProcessCmdKey(ref Message msg,Keys key){
+        if(key==(Keys.Control|Keys.Z)){Act(InlineTool.Undo);return true;}
+        if(key==(Keys.Control|Keys.Y)||key==(Keys.Control|Keys.Shift|Keys.Z)){Act(InlineTool.Redo);return true;}
+        if(annotation.Active&&key==Keys.Enter){EndEdit(true);return true;}
+        if(annotation.Active&&key==Keys.Escape){EndEdit(false);return true;}
+        return base.ProcessCmdKey(ref msg,key);
+    }
+    public void Escape(){
+        if(annotation.Active)EndEdit(false);
+        else if(pending||moving){pending=false;moving=false;handlePressed=false;Capture=false;Location=originalLocation;}
+        else if(!inDrag)Close();
+    }
+    protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Escape)Escape();base.OnKeyDown(e);}
+    internal DataObject PreparePinDrop(out string file){return ChatDrop.Prepare(source,out file);}
     void StartDirectDrag(){
         pending=false;Capture=false;inDrag=true;decision=DropDecision.Continue;
         var original=Location;DragDropEffects result=DragDropEffects.None;
         try {
-            // The temporary ghost is disabled and offset from the cursor. It never takes drops.
             using(var g=new DragGhost(source)){
                 ghost=g;Hide();g.Show();
-                string file;var payload=ChatDrop.Prepare(source,out file);
-                // Standard Windows file drop. Any receiving app may accept or reject the PNG.
+                string file;var payload=PreparePinDrop(out file);
                 result=DoDragDrop(payload,DragDropEffects.Copy);
             }
         } catch(Exception e) {
             decision=DropDecision.Revert;
             MessageBox.Show(e.Message,"贴图拖放失败",MessageBoxButtons.OK,MessageBoxIcon.Information);
-        } finally {
-            ghost=null;inDrag=false;
-        }
-        if(decision==DropDecision.OfferFileDrop && (result&DragDropEffects.Copy)!=0){Close();return;}
+        } finally {ghost=null;inDrag=false;}
+        if(decision==DropDecision.OfferFileDrop&&(result&DragDropEffects.Copy)!=0){Close();return;}
         Show();ApplyDecision(decision,result,original,original);
     }
     protected override void OnQueryContinueDrag(QueryContinueDragEventArgs e){
         if(!inDrag){base.OnQueryContinueDrag(e);return;}
-        releasedAt=Cursor.Position;
         decision=DirectPolicy.Decide(e.EscapePressed,(e.KeyState&1)!=0);
         e.Action=decision==DropDecision.Continue?DragAction.Continue:
             decision==DropDecision.OfferFileDrop?DragAction.Drop:DragAction.Cancel;
     }
     protected override void OnGiveFeedback(GiveFeedbackEventArgs e){
         if(!inDrag){base.OnGiveFeedback(e);return;}
-        if(ghost!=null)ghost.Follow(Cursor.Position);
-        e.UseDefaultCursors=true;
+        if(ghost!=null)ghost.Follow(Cursor.Position);e.UseDefaultCursors=true;
     }
     internal void ApplyDecision(DropDecision d,DragDropEffects effect,Point original,Point destination){
         if(d==DropDecision.OfferFileDrop&&(effect&DragDropEffects.Copy)!=0){Close();return;}
         Location=original;
     }
-    protected override void OnMouseUp(MouseEventArgs e){
-        if(e.Button==MouseButtons.Right){Close();return;}
-        if(e.Button==MouseButtons.Left){pending=false;moving=false;handlePressed=false;Capture=false;}
-    }
-    protected override void OnKeyDown(KeyEventArgs e){
-        if(e.KeyCode!=Keys.Escape)return;
-        if(pending||moving){pending=false;moving=false;handlePressed=false;Capture=false;Location=originalLocation;}
-        else if(!inDrag)Close();
-    }
     internal void CompleteFileDrop(DragDropEffects effect){if((effect&DragDropEffects.Copy)!=0)Close();}
-    protected override void Dispose(bool v){if(v){if(source!=null){source.Dispose();source=null;}}base.Dispose(v);}
+    protected override void Dispose(bool v){
+        if(v){
+            if(source!=null){source.Dispose();source=null;}
+            if(annotationBase!=null){annotationBase.Dispose();annotationBase=null;}
+            tip.Dispose();
+        }
+        base.Dispose(v);
+    }
 }

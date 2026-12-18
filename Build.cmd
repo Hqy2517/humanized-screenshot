@@ -6,5 +6,5 @@ if not exist "%CSC%" (
   echo The Windows .NET Framework C# compiler was not found.
   exit /b 2
 )
-"%CSC%" /nologo /codepage:65001 /target:winexe /platform:anycpu /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:F1PinOffset.exe Source\App.cs Source\NativeClipboard.cs Source\Frames.cs Source\ChatDrop.cs Source\DirectDrop.cs Source\PaleHand.cs
+"%CSC%" /nologo /codepage:65001 /target:winexe /platform:anycpu /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:F1PinOffset.exe Source\App.cs Source\NativeClipboard.cs Source\Frames.cs Source\ChatDrop.cs Source\DirectDrop.cs Source\PaleHand.cs Source\Annotation.cs Source\AnnotationTests.cs
 exit /b %errorlevel%

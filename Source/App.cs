@@ -90,11 +90,11 @@ internal static class App {
                 var expected=PinGeometry.Plan(new Rectangle(screen.Left+26,screen.Top+35,img.Width,img.Height),screen);
                 using(var p=new Pin((Bitmap)img.Clone(),expected)){
                     p.Show();Application.DoEvents();
-                    Check(p.Bounds==expected&&(Native.GetWindowLong(p.Handle,-20)&8)!=0,"native topmost + location: expected "+expected+" actual "+p.Bounds+" exstyle 0x"+Native.GetWindowLong(p.Handle,-20).ToString("x"));
+                    Check(p.ImageScreenBounds==expected&&(Native.GetWindowLong(p.Handle,-20)&8)!=0,"native topmost + location: expected "+expected+" actual "+p.ImageScreenBounds+" exstyle 0x"+Native.GetWindowLong(p.Handle,-20).ToString("x"));
                     notes.Add("PASS: WinForms pinned at exact expected native bounds and WS_EX_TOPMOST present.");
-                    Rectangle hand=PinHandle.Box(p.ClientSize);
-                    Check(hand.Right>=p.ClientSize.Width-2&&hand.Top<=2&&hand.Width<=23,"small top-right icon zone");
-                    Check(PinHandle.Hit(p.ClientSize,new Point(hand.Left+hand.Width/2,hand.Top+hand.Height/2))&&!PinHandle.Hit(p.ClientSize,new Point(8,24)),"handle routes; the rest does not");
+                    Rectangle hand=p.HandBounds;
+                    Check(hand.Right>=p.ImageBounds.Right-2&&hand.Top<=p.ImageBounds.Top+2&&hand.Width<=23,"small top-right icon zone");
+                    Check(hand.Contains(new Point(hand.Left+hand.Width/2,hand.Top+hand.Height/2))&&!hand.Contains(new Point(8,24)),"handle routes; the rest does not");
                     using(var painted=new Bitmap(p.ClientSize.Width,p.ClientSize.Height)){
                         p.DrawToBitmap(painted,p.ClientRectangle);
                         int visible=0;
@@ -107,28 +107,30 @@ internal static class App {
                     notes.Add("PASS: real paint contains the small hand icon; hit zone is top-right only.");
                     byte[][] before=Native.Encode(img);
                     using(var checkImage=(Bitmap)img.Clone())using(var preview=new Pin(checkImage,expected))
-                    using(var paint=new Bitmap(img.Width,img.Height)){
-                        preview.Show();preview.DrawToBitmap(paint,preview.ClientRectangle);
-                        int x=img.Width/2,y=img.Height/2;
-                        Check(paint.GetPixel(0,y).ToArgb()!=img.GetPixel(0,y).ToArgb(),"left edge has muted border");
-                        Check(paint.GetPixel(img.Width-1,y).ToArgb()!=img.GetPixel(img.Width-1,y).ToArgb(),"right edge has muted border");
-                        Check(paint.GetPixel(x,0).ToArgb()!=img.GetPixel(x,0).ToArgb()&&paint.GetPixel(x,img.Height-1).ToArgb()!=img.GetPixel(x,img.Height-1).ToArgb(),"top and bottom border");
-                        Check(paint.GetPixel(1,y).ToArgb()==img.GetPixel(1,y).ToArgb()&&paint.GetPixel(x,1).ToArgb()==img.GetPixel(x,1).ToArgb(),"outline is one pixel, not a block");
-                        Check(paint.GetPixel(0,y).B>110&&paint.GetPixel(0,y).B<230,"visible but not opaque black");
+                    using(var paint=new Bitmap(280,140)){
+                        preview.Show();Application.DoEvents();preview.DrawToBitmap(paint,preview.ClientRectangle);
+                        int x=img.Width/2,y=img.Height/2, ox=preview.ImageBounds.X, oy=preview.ImageBounds.Y;
+                        Check(paint.GetPixel(ox,oy+y).ToArgb()!=img.GetPixel(0,y).ToArgb(),"left edge has muted border");
+                        Check(paint.GetPixel(ox+img.Width-1,oy+y).ToArgb()!=img.GetPixel(img.Width-1,y).ToArgb(),"right edge has muted border");
+                        Check(paint.GetPixel(ox+x,oy).ToArgb()!=img.GetPixel(x,0).ToArgb()&&paint.GetPixel(ox+x,oy+img.Height-1).ToArgb()!=img.GetPixel(x,img.Height-1).ToArgb(),"top and bottom border");
+                        Check(paint.GetPixel(ox+1,oy+y).ToArgb()==img.GetPixel(1,y).ToArgb()&&paint.GetPixel(ox+x,oy+1).ToArgb()==img.GetPixel(x,1).ToArgb(),"outline is one pixel: rect="+preview.ImageBounds+" native="+preview.Bounds+" got2 "+paint.GetPixel(ox+1,oy+y)+" expected "+img.GetPixel(1,y)+" and got3 "+paint.GetPixel(ox+x,oy+1)+" expected "+img.GetPixel(x,1));
+                        Check(paint.GetPixel(ox,oy+y).B>110&&paint.GetPixel(ox,oy+y).B<230,"visible but not opaque black");
                         var after=Native.Encode(checkImage);Check(Same(before[0],after[0])&&Same(before[1],after[1]),"same rendered source PNG and DIB bytes");
                         string file;ChatDrop.Prepare(checkImage,out file);
                         try{Check(Same(before[0],File.ReadAllBytes(file)),"drag file is bit-identical to unbordered PNG");}
                         finally{ChatDrop.DeleteSynthetic(file);}
                     }
                     notes.Add("PASS: native preview has a one-pixel muted outline; encoded PNG, DIB, and file-drop PNG are byte-identical to the unbordered original.");
-                    Native.SendMessage(p.Handle,0x201,new IntPtr(1),new IntPtr((24<<16)|8));
-                    Native.SendMessage(p.Handle,0x200,new IntPtr(1),new IntPtr((47<<16)|41));
-                    Native.SendMessage(p.Handle,0x202,IntPtr.Zero,new IntPtr((47<<16)|41));
+                    int ix=p.ImageBounds.X,iy=p.ImageBounds.Y;
+                    Native.SendMessage(p.Handle,0x201,new IntPtr(1),new IntPtr(((iy+24)<<16)|(ix+8)));
+                    Native.SendMessage(p.Handle,0x200,new IntPtr(1),new IntPtr(((iy+47)<<16)|(ix+41)));
+                    Native.SendMessage(p.Handle,0x202,IntPtr.Zero,new IntPtr(((iy+47)<<16)|(ix+41)));
                     Application.DoEvents();
-                    Check(p.Location==new Point(expected.X+33,expected.Y+23),"normal body drag moves without attachment");
+                    Check(p.ImageScreenBounds.Location==new Point(expected.X+33,expected.Y+23),"normal body drag moves without attachment");
                     notes.Add("PASS: an actual WinForms drag outside the hand moved the window, no file drag.");
-                    Native.SendMessage(p.Handle,0x204,new IntPtr(2),new IntPtr((6<<16)|5));
-                    Native.SendMessage(p.Handle,0x205,IntPtr.Zero,new IntPtr((6<<16)|5));
+                    ix=p.ImageBounds.X;iy=p.ImageBounds.Y;
+                    Native.SendMessage(p.Handle,0x204,new IntPtr(2),new IntPtr(((iy+6)<<16)|(ix+5)));
+                    Native.SendMessage(p.Handle,0x205,IntPtr.Zero,new IntPtr(((iy+6)<<16)|(ix+5)));
                     Application.DoEvents();
                     Check(p.IsDisposed||!p.Visible,"right click closed");
                     notes.Add("PASS: right-click closed the test pin.");
@@ -151,6 +153,7 @@ internal static class App {
             }
         }
         notes.Add("PASS: on both white and dark synthetic images only the hand silhouette changed; the corner retains original pixels outside the glyph.");
+        AnnotationTests.Run(notes);
         File.WriteAllLines(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"SelfTest.txt"),notes);
     }
 }
@@ -164,9 +167,9 @@ internal sealed class Tray : ApplicationContext {
         menu.Items.Add("框选截图（F1）",null,(o,e)=>Capture());
         menu.Items.Add("关闭所有贴图",null,(o,e)=>{foreach(var p in pins.ToArray())p.Close();});
         menu.Items.Add("退出并释放 F1",null,(o,e)=>ExitThread());
-        icon=new NotifyIcon{Icon=SystemIcons.Application,ContextMenuStrip=menu,Text="F1 截图并贴图 · 整图拖放",Visible=true};
+        icon=new NotifyIcon{Icon=SystemIcons.Application,ContextMenuStrip=menu,Text="F1 截图贴图 · 可标注",Visible=true};
         cleanup=new Timer{Interval=3600000};cleanup.Tick+=(o,e)=>ChatDrop.Cleanup();cleanup.Start();
-        App.Status("F1_REGISTERED_ORIGIN");
+        App.Status("F1_REGISTERED_FLOATING_LARGE");
 
     }
     protected override void ExitThreadCore(){
@@ -186,6 +189,7 @@ internal sealed class Tray : ApplicationContext {
 
                 using(var shot=PinGeometry.Extract(whole,area,grab)){
                     var p=new Pin((Bitmap)shot.Clone(),PinGeometry.PlanCurrent(grab));pins.Add(p);
+                    p.AnnotationClipboardFailed=()=>icon.ShowBalloonTip(3000,"标注已更新","剪贴板暂时不可写；也可以拖右上角小手导出 PNG。",ToolTipIcon.Warning);
                     p.FormClosed+=(o,e)=>pins.Remove(p);
                     p.Show();
                     if(!Native.CopyOnlyLocal(p.Handle,shot))icon.ShowBalloonTip(3300,"截图已贴，但没写入剪贴板","剪贴板被占用或本地保护不可用。",ToolTipIcon.Warning);

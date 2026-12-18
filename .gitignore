@@ -8,3 +8,4 @@ SelfTest.txt
 *.log
 bin/
 obj/
+/Release-v*/
