@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -10,6 +10,7 @@ internal static class App {
         Native.InitDpi();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if(args.Length==1 && args[0]=="--selection-bench"){try{SelectionBench.Run();return 0;}catch(Exception ex){File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"SelectionBench.txt"),ex.ToString());return 1;}}
         if(args.Length==1 && args[0]=="--self-test"){
             try{Tests();return 0;}
             catch(Exception e){File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"SelfTest.txt"),e.ToString());return 1;}
@@ -169,7 +170,7 @@ internal sealed class Tray : ApplicationContext {
         menu.Items.Add("退出并释放 F1",null,(o,e)=>ExitThread());
         icon=new NotifyIcon{Icon=SystemIcons.Application,ContextMenuStrip=menu,Text="F1 截图贴图 · 可标注",Visible=true};
         cleanup=new Timer{Interval=3600000};cleanup.Tick+=(o,e)=>ChatDrop.Cleanup();cleanup.Start();
-        App.Status("F1_REGISTERED_FLOATING_LARGE");
+        App.Status("F1_REGISTERED_SMOOTH_120");
 
     }
     protected override void ExitThreadCore(){

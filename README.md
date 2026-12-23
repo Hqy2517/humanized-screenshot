@@ -4,11 +4,17 @@
 
 ## 下载并使用
 
-1. [下载最新版 Windows 便携 ZIP](https://github.com/huangqianyi2517/humanized-screenshot/releases/latest/download/Humanized-Screenshot-Windows.zip)，先解压。
+1. [下载最新版 Windows 便携 ZIP](https://github.com/Hqy2517/humanized-screenshot/releases/latest/download/Humanized-Screenshot-Windows.zip)，先解压。
 2. 双击解压目录中的 **Start-F1.cmd**。不需要安装，程序不会开机自启。
 3. 按 **F1** 框选：截图会自动复制到剪贴板，并同时出现在框选的位置。
 
 适用于 Windows 10/11，需要 .NET Framework 4.x（建议 4.8 或系统自带的更新版本）。如果 F1 被 ShareX 或其他程序占用，只解除对方的 F1 绑定，再启动本工具。退出可在系统托盘选择「退出并释放 F1」；退出后即可删除解压目录，不影响原 ShareX 安装。
+
+## 框选流畅度（v1.2.0）
+
+每次 F1 冻结一次桌面。选区拖动复用预先绘好的暗色背景，只更新选区变化的像素带，不重复整屏蒙暗或缩放。松手后的复制、原位贴图和标注不变。
+
+在解压目录运行 Benchmark.cmd 可使用人工生成的 1080p、1440p、4K 图案做对照测试，输出为每帧绘制用时而非端到端输入延迟。冷启动缓存开销单独报告。基准不读取屏幕或剪贴板。
 
 ## 在原图上标注
 
@@ -29,7 +35,7 @@
 - 完整源码在 **Source/**（C# / WinForms，无需下载第三方依赖）。这是独立工具，不是 ShareX 补丁。
 - 运行 **Build.cmd** 用系统 .NET Framework 的 C# 编译器生成 **F1PinOffset.exe**。
 - 运行 **Test-F1.cmd** 可查看合成图的自检报告：定位、透明点击区、直接标注、撤销、取消、PNG/DIB 编码及文件拖放。测试不使用真实剪贴板或聊天。
-- 对应二进制、SHA-256 以及历史版本见 [Releases](https://github.com/huangqianyi2517/humanized-screenshot/releases)。
+- 对应二进制、SHA-256 以及历史版本见 [Releases](https://github.com/Hqy2517/humanized-screenshot/releases)。
 
 ## English
 

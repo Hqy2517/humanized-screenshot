@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Drawing.Drawing2D;
@@ -48,43 +48,50 @@ internal static class PinGeometry {
     }
 }
 internal sealed class Selection : Form {
-    readonly Bitmap source;
-    readonly Rectangle area;
-    Point start;Rectangle local;
-    bool grabbing;
+    readonly Bitmap source;readonly Rectangle area;readonly Rectangle[] dirty=new Rectangle[16];
+    SelectionSurface surface;
+    Point start;Rectangle local;bool grabbing,failed;
     public Rectangle Picked {get;private set;}
-    public Selection(Bitmap source, Rectangle area){
+    public Selection(Bitmap source,Rectangle area){
         this.source=source;this.area=area;
-        FormBorderStyle=FormBorderStyle.None; AutoScaleMode=AutoScaleMode.None;
-        ShowInTaskbar=false; TopMost=true; WindowState=FormWindowState.Normal;
-        StartPosition=FormStartPosition.Manual; Bounds=area; KeyPreview=true;
-        Cursor=Cursors.Cross;DoubleBuffered=true;
+        FormBorderStyle=FormBorderStyle.None;AutoScaleMode=AutoScaleMode.None;
+        ShowInTaskbar=false;TopMost=true;WindowState=FormWindowState.Normal;
+        StartPosition=FormStartPosition.Manual;Bounds=area;KeyPreview=true;Cursor=Cursors.Cross;
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.Opaque,true);
+        SetStyle(ControlStyles.OptimizedDoubleBuffer,false); // SelectionSurface owns the retained back buffer.
     }
     protected override void OnShown(EventArgs e){base.OnShown(e);Bounds=area;Activate();}
     protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Escape){e.Handled=true;DialogResult=DialogResult.Cancel;}base.OnKeyDown(e);}
     protected override void OnMouseDown(MouseEventArgs e){
         if(e.Button==MouseButtons.Right){DialogResult=DialogResult.Cancel;return;}
-        if(e.Button==MouseButtons.Left){start=e.Location;grabbing=true;Capture=true;}
+        if(e.Button==MouseButtons.Left){MovePick(Rectangle.Empty);start=e.Location;grabbing=true;Capture=true;}
     }
-    protected override void OnMouseMove(MouseEventArgs e){
-        if(grabbing){local=PinGeometry.Drag(start,e.Location,new Rectangle(Point.Empty,source.Size));Invalidate();}
-    }
+    void MovePick(Rectangle next){if(local==next)return;int n=SelectionSurface.Damage(local,next,dirty);local=next;for(int i=0;i<n;i++)Invalidate(dirty[i]);}
+    protected override void OnMouseMove(MouseEventArgs e){if(grabbing)MovePick(PinGeometry.Drag(start,e.Location,new Rectangle(Point.Empty,source.Size)));}
     protected override void OnMouseUp(MouseEventArgs e){
-        if(e.Button!=MouseButtons.Left || !grabbing)return;
-        local=PinGeometry.Drag(start,e.Location,new Rectangle(Point.Empty,source.Size));
-        grabbing=false;Capture=false;
-        if(local.Width<2||local.Height<2){Invalidate();return;}
-        Picked=new Rectangle(local.X+area.Left,local.Y+area.Top,local.Width,local.Height);
-        DialogResult=DialogResult.OK;
+        if(e.Button!=MouseButtons.Left||!grabbing)return;
+        MovePick(PinGeometry.Drag(start,e.Location,new Rectangle(Point.Empty,source.Size)));grabbing=false;Capture=false;
+        if(local.Width<2||local.Height<2){MovePick(Rectangle.Empty);return;}
+        Picked=new Rectangle(local.X+area.Left,local.Y+area.Top,local.Width,local.Height);DialogResult=DialogResult.OK;
     }
+    protected override void OnPaintBackground(PaintEventArgs e){}
     protected override void OnPaint(PaintEventArgs e){
-        e.Graphics.DrawImageUnscaled(source,0,0);
-        using(var tint=new SolidBrush(Color.FromArgb(120,6,13,25)))e.Graphics.FillRectangle(tint,ClientRectangle);
-        if(local.Width>1 && local.Height>1){
-            e.Graphics.DrawImage(source,local,local,GraphicsUnit.Pixel);
-            using(var line=new Pen(Color.FromArgb(103,227,241),2))e.Graphics.DrawRectangle(line,local.X,local.Y,local.Width-1,local.Height-1);
+        if(!failed)try{
+            if(surface==null)surface=new SelectionSurface(source);
+            surface.Prepare(local);IntPtr dc=e.Graphics.GetHdc();try{surface.Present(dc,e.ClipRectangle);}finally{e.Graphics.ReleaseHdc(dc);}return;
+        }catch(System.ComponentModel.Win32Exception){UseFallback();}catch(OutOfMemoryException){UseFallback();}catch(System.Runtime.InteropServices.ExternalException){UseFallback();}
+        // Fall back to classic rendering on resource-constrained or unusual desktop drivers.
+        var g=e.Graphics;var c=e.ClipRectangle;g.DrawImage(source,c,c,GraphicsUnit.Pixel);
+        using(var b=new SolidBrush(Color.FromArgb(120,6,13,25)))g.FillRectangle(b,c);
+        Rectangle r=Rectangle.Intersect(c,local);
+        if(local.Width>1&&local.Height>1&&r.Width>0&&r.Height>0){
+            using(var edge=new SolidBrush(Color.FromArgb(103,227,241)))g.FillRectangle(edge,r);
+            Rectangle inner=Rectangle.Intersect(r,SelectionSurface.Inner(local));
+            if(inner.Width>0&&inner.Height>0)g.DrawImage(source,inner,inner,GraphicsUnit.Pixel);
         }
     }
+    void UseFallback(){failed=true;if(surface!=null){surface.Dispose();surface=null;}Invalidate();}
+    protected override void Dispose(bool disposing){if(disposing&&surface!=null){surface.Dispose();surface=null;}base.Dispose(disposing);}
 }
 internal static class PinOutline {
     internal static void Paint(Graphics g, Size size){

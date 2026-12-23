@@ -9,3 +9,5 @@ SelfTest.txt
 bin/
 obj/
 /Release-v*/
+
+SelectionBench.txt
